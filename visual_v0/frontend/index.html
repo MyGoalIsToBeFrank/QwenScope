@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Qwen3-0.6B 逐 token 计算、激活、残差流与权重可视化工具"
+    />
+    <title>QwenScope · visual_v0</title>
+    <link rel="stylesheet" href="/styles.css?v=0.4.0" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand-lockup">
+          <div class="brand-mark" aria-hidden="true">Q</div>
+          <div>
+            <p class="eyebrow">INTERPRETABILITY LAB</p>
+            <h1>QwenScope</h1>
+          </div>
+        </div>
+        <nav class="workspace-modes" aria-label="研究工作模式">
+          <button class="active" data-workspace-mode="learn">学习</button>
+          <button
+            data-workspace-mode="compare"
+            data-status="planned"
+            aria-haspopup="dialog"
+            aria-label="对比模式，P1 尚未实现，点击查看说明"
+          >
+            对比 <small>P1</small>
+          </button>
+          <button
+            data-workspace-mode="causal"
+            data-status="planned"
+            aria-haspopup="dialog"
+            aria-label="因果模式，P1 尚未实现，点击查看说明"
+          >
+            因果 <small>P1</small>
+          </button>
+          <button
+            data-workspace-mode="research"
+            data-status="planned"
+            aria-haspopup="dialog"
+            aria-label="研究模式，P2 等待研究产物，点击查看说明"
+          >
+            研究 <small>P2</small>
+          </button>
+        </nav>
+        <div class="runtime-status" id="runtimeStatus">
+          <span class="status-dot loading"></span>
+          <span id="runtimeText">正在连接本地模型</span>
+        </div>
+        <button class="icon-button" id="infoButton" aria-label="显示模型信息">
+          i
+        </button>
+      </header>
+
+      <main class="workspace">
+        <section class="panel conversation-panel" data-mobile-view="chat">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">PROMPT</p>
+              <h2>对话</h2>
+            </div>
+            <button class="text-button" id="clearButton">清空</button>
+          </div>
+
+          <div class="conversation" id="conversation" aria-live="polite">
+            <div class="empty-conversation">
+              <span class="empty-symbol">⌁</span>
+              <h3>观察模型如何形成下一个词</h3>
+              <p>输入一句话，逐 token 查看每层的激活、残差与候选概率。</p>
+            </div>
+          </div>
+
+          <div class="composer">
+            <textarea
+              id="promptInput"
+              rows="3"
+              placeholder="例如：请用一句话解释残差流。"
+              aria-label="输入对话内容"
+            ></textarea>
+            <div class="composer-actions">
+              <div class="generation-options">
+                <label class="generation-limit">
+                  <span>MAX</span>
+                  <input
+                    id="maxTokensInput"
+                    type="number"
+                    min="1"
+                    max="4096"
+                    step="128"
+                    value="2048"
+                    inputmode="numeric"
+                    aria-label="最多生成 token 数"
+                  />
+                </label>
+                <label class="thinking-toggle">
+                  <input id="thinkingToggle" type="checkbox" />
+                  <span>Thinking</span>
+                </label>
+                <label
+                  class="thinking-toggle"
+                  title="记录每步完整词表 logits 会显著增加内存占用"
+                >
+                  <input id="fullLogitsToggle" type="checkbox" />
+                  <span>完整 logits</span>
+                </label>
+              </div>
+              <button class="send-button" id="sendButton">
+                <span>运行</span><span aria-hidden="true">→</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel stage-panel active-mobile" data-mobile-view="flow">
+          <div class="section-heading stage-heading">
+            <div>
+              <p class="eyebrow">FORWARD PASS RECORD</p>
+              <h2>计算流</h2>
+            </div>
+            <div class="mode-switch" role="tablist" aria-label="可视化模式">
+              <button class="mode active" data-mode="compact">概览</button>
+              <button class="mode" data-mode="detailed">详细</button>
+              <button class="mode" data-mode="weights">权重</button>
+            </div>
+          </div>
+
+          <div class="run-summary">
+            <div>
+              <span class="summary-label">当前 token</span>
+              <strong id="currentToken">—</strong>
+            </div>
+            <div>
+              <span class="summary-label">位置</span>
+              <strong id="currentStep">0 / 0</strong>
+            </div>
+            <div>
+              <span class="summary-label">追踪</span>
+              <strong id="traceStatus">等待</strong>
+            </div>
+            <button
+              class="play-button"
+              id="playButton"
+              aria-label="播放或暂停 token 动画"
+              disabled
+            >
+              ▶
+            </button>
+            <button class="replay-button" id="replayButton" disabled>
+              Replay
+            </button>
+          </div>
+
+          <div id="traceView">
+            <div class="token-track-wrap">
+              <div class="track-label">
+                <span>Prefill + Decode 时间轴</span>
+                <span id="tokenCount">0 token</span>
+              </div>
+              <div class="token-track" id="tokenTrack">
+                <span class="token-placeholder">生成后可逐个回看</span>
+              </div>
+            </div>
+
+            <div
+              class="pipeline-strip"
+              aria-label="Qwen3-0.6B 从文本到采样 token 的完整路径"
+            >
+              <div class="pipeline-step">
+                <strong>Chat template</strong><span>文本 + role</span>
+              </div>
+              <i aria-hidden="true">→</i>
+              <div class="pipeline-step">
+                <strong>BBPE IDs</strong><span>token 序列</span>
+              </div>
+              <i aria-hidden="true">→</i>
+              <div class="pipeline-step">
+                <strong>Embedding</strong><span>151936 × 1024</span>
+              </div>
+              <i aria-hidden="true">→</i>
+              <div class="pipeline-step emphasized">
+                <strong>28 × Layer</strong><span>Residual / Attn / MLP</span>
+              </div>
+              <i aria-hidden="true">→</i>
+              <div class="pipeline-step">
+                <strong>Final RMSNorm</strong><span>1024</span>
+              </div>
+              <i aria-hidden="true">→</i>
+              <div class="pipeline-step">
+                <strong>LM Head = Eᵀ</strong><span>权重绑定</span>
+              </div>
+              <i aria-hidden="true">→</i>
+              <div class="pipeline-step">
+                <strong>151936 logits</strong><span>temperature / top-p</span>
+              </div>
+              <i aria-hidden="true">→</i>
+              <div class="pipeline-step output">
+                <strong>Next token</strong><span>追加后再次解码</span>
+              </div>
+            </div>
+
+            <section class="network-card">
+              <header class="network-header">
+                <div>
+                  <span class="summary-label">LAYER COMPUTATION NETWORK</span>
+                  <h3 id="networkTitle">L00 · Residual → Attention → MLP</h3>
+                </div>
+                <div class="network-controls">
+                  <button id="graphZoomOut" aria-label="缩小计算图">−</button>
+                  <button id="graphFit">适配</button>
+                  <button id="graphZoomIn" aria-label="放大计算图">＋</button>
+                </div>
+              </header>
+              <div class="network-canvas-wrap">
+                <svg
+                  id="networkCanvas"
+                  viewBox="0 0 1180 650"
+                  preserveAspectRatio="xMidYMid meet"
+                  aria-label="当前层的残差、Attention、QKVO 与 MLP 计算关系图"
+                ></svg>
+              </div>
+              <div class="network-node-detail" id="networkNodeDetail">
+                <strong>Residual Pre</strong>
+                <span>生成并选择 token 后显示真实激活。</span>
+              </div>
+              <div class="network-legend">
+                <span><i class="residual"></i>残差主干</span>
+                <span><i class="qk"></i>QK 路由</span>
+                <span><i class="ov"></i>OV 搬运</span>
+                <span><i class="mlp"></i>MLP 变换</span>
+                <span><i class="flash"></i>当前选择</span>
+              </div>
+            </section>
+
+            <div class="layer-toolbar">
+              <div>
+                <span class="summary-label">Transformer layers</span>
+                <p>推理完成后，选择任意 token 与层查看本次记录。</p>
+              </div>
+              <div class="legend">
+                <span><i class="low"></i>低</span>
+                <span><i class="mid"></i>中</span>
+                <span><i class="high"></i>高</span>
+              </div>
+            </div>
+            <section class="model-network-card">
+              <header>
+                <div>
+                  <span class="summary-label">28-LAYER ATTENTION / RESIDUAL NETWORK</span>
+                  <h3>Residual 主干、组件写入与跨 token 路由</h3>
+                </div>
+                <p>浅灰是完整结构；深棕/橙是观测到的信号与 Attention 路由，不等同于因果归因。</p>
+              </header>
+              <div class="model-network-scroll">
+                <canvas
+                  id="modelNetworkCanvas"
+                  aria-label="28 层残差、Attention 和 MLP 关系网络"
+                ></canvas>
+              </div>
+            </section>
+            <div class="layer-grid" id="layerGrid"></div>
+          </div>
+
+          <div class="weight-browser hidden" id="weightView">
+            <div class="weight-search-row">
+              <input
+                id="weightSearch"
+                type="search"
+                placeholder="搜索参数，如 layers.0.self_attn.q_proj"
+                aria-label="搜索模型权重"
+              />
+              <span id="weightResultCount">0 项</span>
+            </div>
+            <div class="weight-layout">
+              <div class="weight-list" id="weightList"></div>
+              <div class="weight-detail" id="weightDetail">
+                <div class="empty-detail">
+                  <span>W</span>
+                  <p>选择一个参数查看精确权重切片与全局统计。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <aside class="panel inspector-panel" data-mobile-view="inspect">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">INSPECTOR</p>
+              <h2 id="inspectorTitle">层详情</h2>
+            </div>
+            <span class="layer-chip" id="selectedLayerChip">L00</span>
+          </div>
+          <div id="inspector">
+            <div class="empty-inspector">
+              <div class="orbit">
+                <span></span><span></span><span></span>
+              </div>
+              <h3>等待一次前向传播</h3>
+              <p>生成 token 后，这里会显示所选层的激活统计与数值切片。</p>
+            </div>
+          </div>
+        </aside>
+      </main>
+
+      <nav class="mobile-nav" aria-label="移动端视图">
+        <button data-view="chat"><span>◌</span>对话</button>
+        <button class="active" data-view="flow"><span>⌁</span>计算</button>
+        <button data-view="inspect"><span>⊙</span>细节</button>
+      </nav>
+    </div>
+
+    <dialog id="modelDialog">
+      <button class="dialog-close" id="closeDialog" aria-label="关闭">×</button>
+      <p class="eyebrow">MODEL CARD</p>
+      <h2>Qwen3-0.6B</h2>
+      <div class="model-card-grid" id="modelCardGrid"></div>
+      <div class="run-metadata" id="runMetadata">
+        <span class="summary-label">LAST REPRODUCIBLE RUN</span>
+        <p>完成一次运行后显示 revision、seed、dtype、attention backend 与完整 logits 记录状态。</p>
+      </div>
+      <div class="audit-panel">
+        <button id="auditButton">运行 Hook Neutrality Audit</button>
+        <p id="auditResult">比较同一 eager backend 在启用/禁用 passive hooks 时的 logits。</p>
+      </div>
+      <p class="dialog-note">
+        激活值为当前 token 最后位置的摘要；权重页面可按参数查看真实数值切片。
+      </p>
+    </dialog>
+
+    <dialog id="workspaceDialog" class="workspace-dialog">
+      <button
+        class="dialog-close"
+        id="closeWorkspaceDialog"
+        aria-label="关闭"
+      >
+        ×
+      </button>
+      <p class="eyebrow">CAPABILITY ROADMAP</p>
+      <h2 id="workspaceDialogTitle">研究模式</h2>
+      <span class="capability-status" id="workspaceDialogStatus"></span>
+      <p class="capability-copy" id="workspaceDialogCopy"></p>
+      <div class="capability-requirements">
+        <span class="summary-label">启用条件</span>
+        <ul id="workspaceDialogRequirements"></ul>
+      </div>
+      <p class="dialog-note">
+        未满足这些条件前，入口只提供说明，不会生成或展示伪造的实验结果。
+      </p>
+    </dialog>
+
+    <div class="toast" id="toast" role="status"></div>
+    <script type="module" src="/js/app.js?v=0.4.0"></script>
+  </body>
+</html>

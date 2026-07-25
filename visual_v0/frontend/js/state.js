@@ -1,0 +1,16 @@
+export const state = {
+  model: null,
+  messages: [],
+  tokens: [],
+  selectedToken: -1,
+  selectedLayer: 0,
+  mode: "compact",
+  running: false,
+  playing: false,
+  playTimer: null,
+  selectedWeight: null,
+  runId: null,
+  lastRun: null,
+  modelLoadRetries: 0,
+  modelRetryTimer: null,
+};

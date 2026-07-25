@@ -1,0 +1,6 @@
+fastapi>=0.115
+pydantic>=2.10
+safetensors>=0.5
+torch>=2.6
+transformers>=5.0
+uvicorn[standard]>=0.34
